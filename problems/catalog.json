@@ -1,0 +1,14 @@
+[
+  {
+    "id": 1,
+    "title": "배열에서 중복 원소 찾기",
+    "format": "알고리즘형",
+    "difficulty": "Basic"
+  },
+  {
+    "id": 2,
+    "title": "메모 기능 설계하기",
+    "format": "과제형",
+    "difficulty": "Standard"
+  }
+]
