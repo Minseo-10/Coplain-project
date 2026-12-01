@@ -1,6 +1,8 @@
 package com.coplain.problem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,6 +48,30 @@ class ProblemServiceTests {
         List<Problem> problems = catalogService().findByFormatAndDifficulty("알고리즘형", "Standard");
 
         assertTrue(problems.isEmpty());
+    }
+
+    @Test
+    void loadsDetailsAndExampleOutputsForPackagedProblems() {
+        ProblemService service = catalogService();
+        Problem.Details algorithmDetails = service.findById(1L).orElseThrow().details();
+        Problem.Details taskDetails = service.findById(2L).orElseThrow().details();
+
+        assertNotNull(algorithmDetails);
+        assertNotNull(taskDetails);
+        assertEquals("1 4", algorithmDetails.examples().getFirst().output());
+        assertEquals("첫 메모\n두 번째 메모", taskDetails.examples().getFirst().output());
+    }
+
+    @Test
+    void loadsProblemWithoutDetails() {
+        ByteArrayResource resource = new ByteArrayResource("""
+                [{"id": 42, "title": "메타데이터 문제", "format": "알고리즘형", "difficulty": "Basic"}]
+                """.getBytes(StandardCharsets.UTF_8));
+
+        Problem problem = new ProblemService(jsonMapper, resource).findById(42L).orElseThrow();
+
+        assertEquals("메타데이터 문제", problem.title());
+        assertNull(problem.details());
     }
 
     @Test
