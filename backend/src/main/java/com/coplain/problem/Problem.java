@@ -3,7 +3,21 @@ package com.coplain.problem;
 import java.util.List;
 import java.util.Objects;
 
-public record Problem(long id, String title, String format, String difficulty, Details details) {
+public record Problem(long id, String title, Format format, Difficulty difficulty, Details details) {
+
+    public enum Format {
+        ALGORITHM, ASSIGNMENT
+    }
+
+    public enum Difficulty {
+        BASIC, STANDARD
+    }
+
+    public Problem {
+        Objects.requireNonNull(format, "문제 형식이 필요합니다. ID " + id);
+        Objects.requireNonNull(difficulty, "문제 난이도가 필요합니다. ID " + id);
+        Objects.requireNonNull(details, "문제 상세 정보가 필요합니다. ID " + id);
+    }
 
     public record Details(
             String description,

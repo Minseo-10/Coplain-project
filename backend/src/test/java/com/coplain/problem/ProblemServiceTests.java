@@ -1,105 +1,169 @@
 package com.coplain.problem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+
+import com.coplain.problem.Problem.Difficulty;
+import com.coplain.problem.Problem.Format;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.json.JsonMapper;
 
 class ProblemServiceTests {
 
+    private static final String DETAILS = """
+            {
+              "description": "문자열을 한 줄씩 출력하세요.",
+              "constraints": ["문자열은 두 개입니다."],
+              "inputFormat": "공백으로 구분한 문자열 두 개",
+              "outputFormat": "한 줄에 하나씩 출력",
+              "examples": [{"input": "하나 둘", "output": "하나\\n둘"}]
+            }
+            """;
+
+    private static final String QUERY_CATALOG = """
+            [
+              {"id": 30, "title": "문제 A", "format": "ASSIGNMENT", "difficulty": "STANDARD", "details": %s},
+              {"id": 10, "title": "문제 B", "format": "ASSIGNMENT", "difficulty": "BASIC", "details": %s},
+              {"id": 20, "title": "문제 C", "format": "ALGORITHM", "difficulty": "STANDARD", "details": %s},
+              {"id": 40, "title": "문제 D", "format": "ASSIGNMENT", "difficulty": "STANDARD", "details": %s}
+            ]
+            """.formatted(DETAILS, DETAILS, DETAILS, DETAILS);
+
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     @Test
-    void findAllReturnsSampleProblemsInOrder() {
-        List<Problem> problems = catalogService().findAll();
+    void findAllPreservesCatalogOrder() {
+        List<Problem> problems = serviceFromJson(QUERY_CATALOG).findAll();
 
-        assertEquals(List.of(1L, 2L), problems.stream().map(Problem::id).toList());
+        assertEquals(List.of(30L, 10L, 20L, 40L), problems.stream().map(Problem::id).toList());
+    }
+
+    @Test
+    void callersCannotModifyQueryResults() {
+        ProblemService service = serviceFromJson(QUERY_CATALOG);
+        List<Problem> all = service.findAll();
+        List<Problem> matches = service.findByFormatAndDifficulty(Format.ASSIGNMENT, Difficulty.STANDARD);
+
+        assertThrows(UnsupportedOperationException.class, all::clear);
+        assertThrows(UnsupportedOperationException.class, matches::clear);
     }
 
     @Test
     void findByIdReturnsMatchingProblem() {
-        Problem problem = catalogService().findById(2L).orElseThrow();
+        Problem problem = serviceFromJson(QUERY_CATALOG).findById(10L).orElseThrow();
 
-        assertEquals(2L, problem.id());
+        assertEquals(10L, problem.id());
+        assertEquals("문제 B", problem.title());
+        assertEquals(Format.ASSIGNMENT, problem.format());
+        assertEquals(Difficulty.BASIC, problem.difficulty());
     }
 
     @Test
     void findByIdReturnsEmptyForUnknownId() {
-        assertTrue(catalogService().findById(999L).isEmpty());
+        assertTrue(serviceFromJson(QUERY_CATALOG).findById(999L).isEmpty());
     }
 
     @Test
     void findByFormatAndDifficultyReturnsProblemsMatchingBoth() {
-        List<Problem> problems = catalogService().findByFormatAndDifficulty("과제형", "Standard");
+        List<Problem> problems = serviceFromJson(QUERY_CATALOG)
+                .findByFormatAndDifficulty(Format.ASSIGNMENT, Difficulty.STANDARD);
 
-        assertEquals(List.of(2L), problems.stream().map(Problem::id).toList());
+        assertEquals(List.of(30L, 40L), problems.stream().map(Problem::id).toList());
     }
 
     @Test
     void findByFormatAndDifficultyReturnsEmptyWhenNoProblemMatchesBoth() {
-        List<Problem> problems = catalogService().findByFormatAndDifficulty("알고리즘형", "Standard");
+        List<Problem> problems = serviceFromJson(QUERY_CATALOG)
+                .findByFormatAndDifficulty(Format.ALGORITHM, Difficulty.BASIC);
 
         assertTrue(problems.isEmpty());
     }
 
     @Test
-    void loadsDetailsAndExampleOutputsForPackagedProblems() {
-        ProblemService service = catalogService();
-        Problem.Details algorithmDetails = service.findById(1L).orElseThrow().details();
-        Problem.Details taskDetails = service.findById(2L).orElseThrow().details();
+    void loadsNonEmptyPackagedCatalog() {
+        ProblemService service = new ProblemService(jsonMapper, new ClassPathResource("problems/catalog.json"));
 
-        assertNotNull(algorithmDetails);
-        assertNotNull(taskDetails);
-        assertEquals("1 4", algorithmDetails.examples().getFirst().output());
-        assertEquals("첫 메모\n두 번째 메모", taskDetails.examples().getFirst().output());
+        assertFalse(service.findAll().isEmpty());
     }
 
     @Test
-    void loadsProblemWithoutDetails() {
-        ByteArrayResource resource = new ByteArrayResource("""
-                [{"id": 42, "title": "메타데이터 문제", "format": "알고리즘형", "difficulty": "Basic"}]
-                """.getBytes(StandardCharsets.UTF_8));
+    void loadsDetailsAndPreservesExampleLineBreaks() {
+        Problem.Details details = serviceFromJson(QUERY_CATALOG).findById(20L).orElseThrow().details();
 
-        Problem problem = new ProblemService(jsonMapper, resource).findById(42L).orElseThrow();
+        assertEquals(List.of("문자열은 두 개입니다."), details.constraints());
+        assertEquals(List.of(new Problem.Example("하나 둘", "하나\n둘")), details.examples());
+    }
 
-        assertEquals("메타데이터 문제", problem.title());
-        assertNull(problem.details());
+    @Test
+    void rejectsMissingDetails() {
+        String catalog = """
+                [{"id": 42, "title": "문제", "format": "ALGORITHM", "difficulty": "BASIC"}]
+                """;
+
+        assertThrows(IllegalStateException.class, () -> serviceFromJson(catalog));
+    }
+
+    @Test
+    void rejectsNullDetails() {
+        String catalog = """
+                [{"id": 42, "title": "문제", "format": "ALGORITHM", "difficulty": "BASIC", "details": null}]
+                """;
+
+        assertThrows(IllegalStateException.class, () -> serviceFromJson(catalog));
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            "알고리즘형", "BASIC"
+            "ALGORITHM", "Standard"
+            "UNKNOWN", "BASIC"
+            "ALGORITHM", "HARD"
+            null, "BASIC"
+            "ALGORITHM", null
+            0, "BASIC"
+            "ALGORITHM", 1
+            "0", "BASIC"
+            "ALGORITHM", "1"
+            """)
+    void rejectsInvalidFormatOrDifficulty(String formatJson, String difficultyJson) {
+        String catalog = """
+                [{"id": 42, "title": "문제", "format": %s, "difficulty": %s, "details": %s}]
+                """.formatted(formatJson, difficultyJson, DETAILS);
+
+        assertThrows(IllegalStateException.class, () -> serviceFromJson(catalog));
     }
 
     @Test
     void rejectsMalformedCatalogJson() {
-        ByteArrayResource resource = new ByteArrayResource("[{".getBytes(StandardCharsets.UTF_8));
-
-        IllegalStateException exception = assertThrows(IllegalStateException.class,
-                () -> new ProblemService(jsonMapper, resource));
+        IllegalStateException exception = assertThrows(IllegalStateException.class, () -> serviceFromJson("[{"));
 
         assertTrue(exception.getMessage().contains("읽을 수 없습니다"));
     }
 
     @Test
     void rejectsCatalogWithDuplicateProblemIds() {
-        ByteArrayResource resource = new ByteArrayResource("""
+        String catalog = """
                 [
-                  {"id": 1, "title": "문제 하나", "format": "알고리즘형", "difficulty": "Basic"},
-                  {"id": 1, "title": "문제 둘", "format": "과제형", "difficulty": "Standard"}
+                  {"id": 1, "title": "문제 하나", "format": "ALGORITHM", "difficulty": "BASIC", "details": %s},
+                  {"id": 1, "title": "문제 둘", "format": "ASSIGNMENT", "difficulty": "STANDARD", "details": %s}
                 ]
-                """.getBytes(StandardCharsets.UTF_8));
+                """.formatted(DETAILS, DETAILS);
 
-        IllegalStateException exception = assertThrows(IllegalStateException.class,
-                () -> new ProblemService(jsonMapper, resource));
+        IllegalStateException exception = assertThrows(IllegalStateException.class, () -> serviceFromJson(catalog));
 
         assertTrue(exception.getMessage().contains("중복"));
     }
 
-    private ProblemService catalogService() {
-        return new ProblemService(jsonMapper, new ClassPathResource("problems/catalog.json"));
+    private ProblemService serviceFromJson(String catalog) {
+        return new ProblemService(jsonMapper, new ByteArrayResource(catalog.getBytes(StandardCharsets.UTF_8)));
     }
 }
